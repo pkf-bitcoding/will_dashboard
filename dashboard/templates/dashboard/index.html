@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PNL Dashboard</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0d1117; color: #c9d1d9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; padding: 24px; }
+
+  .section { background: #161b22; border: 1px solid #30363d; border-radius: 8px; margin-bottom: 24px; overflow: hidden; }
+  .section-header { padding: 14px 20px; border-bottom: 1px solid #30363d; display: flex; align-items: center; gap: 10px; }
+  .section-header .icon { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: bold; }
+  .section-header h2 { font-size: 16px; font-weight: 600; color: #e6edf3; }
+  .section-header .subtitle { font-size: 13px; color: #7d8590; margin-left: 4px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  thead th { padding: 8px 12px; text-align: right; font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; white-space: nowrap; }
+  thead th:first-child { text-align: left; }
+  tbody td { padding: 8px 12px; text-align: right; border-top: 1px solid #21262d; white-space: nowrap; font-weight: 600; }
+  tbody td:first-child { text-align: left; font-weight: 500; color: #e6edf3; }
+
+  .header-group { border-bottom: 1px solid #30363d; }
+  .header-group th { padding: 6px 12px; font-size: 12px; }
+  .header-sub th { color: #7d8590; border-bottom: 2px solid #30363d; }
+
+  .col-pnl { color: #6cb6ff; }
+  .col-vol { color: #d2a8ff; }
+  .col-fin { color: #3fb950; }
+  .col-nonfin { color: #f0883e; }
+
+  .pos { color: #3fb950; }
+  .neg { color: #f85149; }
+  .zero { color: #7d8590; }
+
+  .loading { padding: 40px; text-align: center; color: #7d8590; font-size: 14px; }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .total-trades { padding: 10px 20px; font-size: 12px; color: #7d8590; border-top: 1px solid #30363d; }
+</style>
+</head>
+<body>
+
+<div style="margin-bottom:16px;">
+  <button id="refresh-btn" onclick="refreshData()" style="background:#238636;color:#fff;border:none;padding:10px 20px;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:8px;">
+    <span id="refresh-icon">&#x21bb;</span> Refresh
+  </button>
+  <span id="refresh-status" style="margin-left:12px;font-size:13px;color:#7d8590;"></span>
+</div>
+
+<div class="section" id="summary-section">
+  <div class="section-header">
+    <div class="icon" style="background:#388bfd33;color:#58a6ff;">&Sigma;</div>
+    <h2>Summary</h2>
+    <span class="subtitle">PNL & Volume by Period</span>
+  </div>
+  <div id="summary-table"><div class="loading">Loading...</div></div>
+  <div class="total-trades" id="total-trades">Total trades: -</div>
+</div>
+
+<div class="section" id="fin-section">
+  <div class="section-header">
+    <div class="icon" style="background:#3fb95033;color:#3fb950;">$</div>
+    <h2>Total</h2>
+    <span class="subtitle">Financial vs Non-Financial</span>
+  </div>
+  <div id="fin-table"><div class="loading">Loading...</div></div>
+</div>
+
+<script>
+const API_URL = '/dashboard/pnl-vol-summary';
+
+// ─── Formatting ────────────────────────────────────────────────────────────
+
+function fmt(v) {
+  if (v === null || v === undefined) return '-';
+  return Number(v).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+}
+
+function cls(v) {
+  const n = Number(v);
+  if (n > 0) return 'pos';
+  if (n < 0) return 'neg';
+  return 'zero';
+}
+
+// ─── Background color gradients (from reference) ──────────────────────────
+
+function pnlBg(value) {
+  if (value === 0) return 'transparent';
+  const abs = Math.abs(value);
+  if (value > 0) {
+    if (abs > 3000) return 'rgba(52,168,83,0.55)';
+    if (abs > 2000) return 'rgba(52,168,83,0.45)';
+    if (abs > 1000) return 'rgba(52,168,83,0.35)';
+    if (abs > 500)  return 'rgba(52,168,83,0.25)';
+    if (abs > 100)  return 'rgba(52,168,83,0.18)';
+    return 'rgba(52,168,83,0.10)';
+  } else {
+    if (abs > 3000) return 'rgba(234,67,53,0.50)';
+    if (abs > 2000) return 'rgba(234,67,53,0.40)';
+    if (abs > 1000) return 'rgba(234,67,53,0.32)';
+    if (abs > 500)  return 'rgba(234,67,53,0.24)';
+    if (abs > 100)  return 'rgba(234,67,53,0.16)';
+    return 'rgba(234,67,53,0.10)';
+  }
+}
+
+function volBg(value) {
+  if (value === 0) return 'transparent';
+  if (value > 8000)  return 'rgba(52,168,83,0.45)';
+  if (value > 5000)  return 'rgba(52,168,83,0.35)';
+  if (value > 3000)  return 'rgba(52,168,83,0.25)';
+  if (value > 1000)  return 'rgba(52,168,83,0.18)';
+  if (value > 500)   return 'rgba(52,168,83,0.10)';
+  return 'rgba(52,168,83,0.06)';
+}
+
+// ─── Cell builders ─────────────────────────────────────────────────────────
+
+function pnlCell(v) {
+  return `<td class="${cls(v)}" style="background:${pnlBg(v)}">${fmt(v)}</td>`;
+}
+
+function volCell(v) {
+  return `<td style="background:${volBg(v)}">${fmt(v)}</td>`;
+}
+
+function plainCell(v) {
+  return `<td>${fmt(v)}</td>`;
+}
+
+// ─── Summary Table ─────────────────────────────────────────────────────────
+
+function buildSummaryTable(periods) {
+  const labels = Object.keys(periods);
+  let html = `<table>
+    <thead>
+      <tr class="header-group">
+        <th rowspan="2">PERIOD</th>
+        <th colspan="3" class="col-pnl" style="text-align:center;border-left:1px solid #30363d;">PNL ($)</th>
+        <th colspan="3" class="col-vol" style="text-align:center;border-left:1px solid #30363d;">VOLUME ($)</th>
+        <th rowspan="2" style="border-left:1px solid #30363d;">REBATE ($)</th>
+        <th rowspan="2">BETS</th>
+        <th rowspan="2">MARKETS</th>
+      </tr>
+      <tr class="header-sub">
+        <th style="border-left:1px solid #30363d;">REALISED</th>
+        <th>UNREALISED</th>
+        <th>TOTAL</th>
+        <th style="border-left:1px solid #30363d;">REALISED</th>
+        <th>UNREALISED</th>
+        <th>TOTAL</th>
+      </tr>
+    </thead><tbody>`;
+
+  for (const label of labels) {
+    const p = periods[label];
+    html += `<tr>
+      <td>${label}</td>
+      ${pnlCell(p.realized_pnl)}
+      ${pnlCell(p.unrealized_pnl)}
+      ${pnlCell(p.pnl)}
+      ${volCell(p.realized_volume)}
+      ${volCell(p.unrealized_volume)}
+      ${volCell(p.volume)}
+      ${pnlCell(p.rebate)}
+      ${plainCell(p.num_bets)}
+      ${plainCell(p.num_markets)}
+    </tr>`;
+  }
+  html += '</tbody></table>';
+  return html;
+}
+
+// ─── Financial vs Non-Financial Table ──────────────────────────────────────
+
+function buildFinTable(finData) {
+  const labels = Object.keys(finData);
+  let html = `<table>
+    <thead>
+      <tr class="header-group">
+        <th rowspan="2">PERIOD</th>
+        <th colspan="2" class="col-fin" style="text-align:center;border-left:1px solid #30363d;">FINANCIAL</th>
+        <th colspan="2" class="col-nonfin" style="text-align:center;border-left:1px solid #30363d;">NON-FINANCIAL</th>
+        <th rowspan="2" style="border-left:1px solid #30363d;">TOTAL PNL ($)</th>
+        <th rowspan="2">TOTAL VOL ($)</th>
+      </tr>
+      <tr class="header-sub">
+        <th style="border-left:1px solid #30363d;">PNL ($)</th>
+        <th>VOL ($)</th>
+        <th style="border-left:1px solid #30363d;">PNL ($)</th>
+        <th>VOL ($)</th>
+      </tr>
+    </thead><tbody>`;
+
+  for (const label of labels) {
+    const f = finData[label];
+    html += `<tr>
+      <td>${label}</td>
+      ${pnlCell(f.financial_pnl)}
+      ${volCell(f.financial_volume)}
+      ${pnlCell(f.non_financial_pnl)}
+      ${volCell(f.non_financial_volume)}
+      ${pnlCell(f.pnl)}
+      ${volCell(f.volume)}
+    </tr>`;
+  }
+  html += '</tbody></table>';
+  return html;
+}
+
+// ─── Load Data ─────────────────────────────────────────────────────────────
+
+async function load() {
+  try {
+    const resp = await fetch(API_URL);
+    const data = await resp.json();
+
+    if (data.status !== 'ok') {
+      document.getElementById('summary-table').innerHTML = '<div class="loading">Error loading data</div>';
+      return;
+    }
+
+    document.getElementById('summary-table').innerHTML = buildSummaryTable(data.periods);
+    document.getElementById('fin-table').innerHTML = buildFinTable(data.fin_non_fin);
+
+    document.getElementById('total-trades').textContent = `Total trades: ${data.total_trades.toLocaleString()}`;
+
+    document.getElementById('refresh-status').textContent = 'Last synced ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+  } catch (e) {
+    document.getElementById('summary-table').innerHTML = '<div class="loading">Failed to fetch data</div>';
+    console.error(e);
+  }
+}
+
+async function refreshData() {
+  const btn = document.getElementById('refresh-btn');
+  const icon = document.getElementById('refresh-icon');
+  const status = document.getElementById('refresh-status');
+
+  btn.disabled = true;
+  btn.style.opacity = '0.6';
+  icon.style.display = 'inline-block';
+  icon.style.animation = 'spin 1s linear infinite';
+  status.textContent = 'Refreshing...';
+
+  await load();
+
+  btn.disabled = false;
+  btn.style.opacity = '1';
+  icon.style.animation = '';
+  status.textContent = 'Last synced ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+}
+
+load();
+</script>
+</body>
+</html>
